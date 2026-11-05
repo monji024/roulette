@@ -55,7 +55,7 @@ class Revolver:
         if not self.chambers:
             raise RevolverError("cannot pull trigger before loading")
         if self.fired:
-            raise RevolverError("already fired")
+            raise RevolverError("round already fired; reload first")
         hit = self.chambers[self.position]
         if hit:
             self.chambers[self.position] = False

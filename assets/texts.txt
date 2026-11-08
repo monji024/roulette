@@ -37,3 +37,55 @@ Somewhere between nerve and fate, the finger rests on the trigger.
 The table waits. Do not blink.
 Six chambers. One truth.
 
+[SURVIVE]
+Click. Nothing happens. Everything happens.
+The hammer falls on an empty chamber.
+You are still here. That is not the same as being safe.
+Borrowed air tastes colder than the last breath.
+Your pulse returns first. Your voice, a moment later.
+Survival at this table is never a reward — only a postponement.
+
+[DEATH]
+The chamber was not empty.
+The lamp swings once above an empty chair.
+No further moves remain.
+There is no undo for this kind of silence.
+Smoke curls toward the ceiling. The table is settled.
+
+[OPPONENT_TURN]
+Across the table, your opponent lifts the revolver.
+It is not your turn. There is nothing to do but watch.
+Someone else's hand on the steel. Someone else's silence.
+Your opponent's breathing is the only sound in the room.
+
+[VICTORY]
+The table falls still. You are the only one left standing.
+The lamp hums over an empty chair across from you.
+You set the revolver down. Your hand is finally quiet.
+The silence after survival is heavier than before.
+
+[LAST_CHANCE]
+Your score was enough. Something was traded so you could keep breathing.
+The hammer fell on brass, yet the house took points instead of blood.
+A price was paid. This reprieve will never come a second time.
+You bought one more breath. Spend it carefully.
+
+[RULES]
+Two players. One six-chamber revolver. No odds meter. No bluff.
+Every click is real steel. Every turn narrows the room.
+You sit down knowing only one person walks out.
+
+[ROOM]
+The room waits for a second name across the table.
+One chair is still empty under the lamp.
+Waiting is its own kind of quiet dread.
+
+[COIN_FLIP]
+A heavy silver coin spins under the yellow lamp.
+Heads or tails decides who touches cold steel first.
+Neither seat gets a favor. The coin chooses.
+
+[FAREWELL]
+The lamp goes dark.
+The room forgets you were ever here.
+Somewhere, the cylinder is already turning for someone else.

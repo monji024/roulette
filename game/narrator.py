@@ -51,7 +51,7 @@ def line(category: str) -> str:
                 ["ruby", str(texts_rb), key],
                 capture_output=True,
                 text=True,
-                timeout=3,
+                timeout=5,
                 check=True,
             )
             out = proc.stdout.strip()

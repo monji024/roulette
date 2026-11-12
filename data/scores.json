@@ -1,0 +1,30 @@
+{
+  "wins": 1,
+  "losses": 1,
+  "best_score": 30,
+  "current_streak": 1,
+  "best_streak": 1,
+  "total_games": 2,
+  "history": [
+    {
+      "result": "loss",
+      "score": 30,
+      "rounds_survived": 4,
+      "mode": "online-host",
+      "room_name": "c",
+      "opponent_name": "Player",
+      "used_last_chance": false,
+      "timestamp": "2026-11-30T19:30:56.530227+00:00"
+    },
+    {
+      "result": "win",
+      "score": 25,
+      "rounds_survived": 4,
+      "mode": "online-join",
+      "room_name": "c",
+      "opponent_name": "Player",
+      "used_last_chance": true,
+      "timestamp": "2026-11-30T19:30:56.542864+00:00"
+    }
+  ]
+}

@@ -100,7 +100,7 @@ def synth_click() -> list[float]:
 
 
 def synth_spin() -> list[float]:
-    n = int(sample_rate * 0.72)
+    n = int(sample_rate * 0.85)
     rng = random.Random(42)
     out = [0.0] * n
     ticks = (0.02, 0.05, 0.08, 0.12, 0.17, 0.23, 0.30, 0.38, 0.48, 0.60, 0.74)
@@ -188,7 +188,7 @@ def loop_worker(path: Path):
         while not music_stop.is_set() and not muted:
             if proc.poll() is not None:
                 break
-            music_stop.wait(0.3)
+            music_stop.wait(0.2)
         if proc.poll() is None:
             try:
                 proc.terminate()

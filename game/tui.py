@@ -595,7 +595,7 @@ class Screen:
         h, w = self.win.getmaxyx()
         self.win.erase()
 
-        usable_w = min(78, w - 2)
+        usable_w = min(76, w - 4)
         pad_x = max(2, (w - usable_w) // 2)
 
         mode_label = rule_names.get(rule_mode, rule_mode)

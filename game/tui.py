@@ -608,7 +608,7 @@ class Screen:
         opp_str = f"{opp_name[:16]}{' ◂' if opp_turn else '  '}"
 
         safe_add(self.win, 2, pad_x, my_str, pair(c_normal, curses.A_BOLD) if my_turn else pair(c_dim, curses.A_DIM))
-        draw_centered(self.win, 2, pad_x, usable_w, "0 — 0", pair(c_gold, curses.A_BOLD))
+        draw_centered(self.win, 2, pad_x, usable_w, "VS", pair(c_dim, curses.A_DIM))
         safe_add(self.win, 2, pad_x + usable_w - len(opp_str), opp_str, pair(c_normal, curses.A_BOLD) if opp_turn else pair(c_dim, curses.A_DIM))
 
         stage_top = 4

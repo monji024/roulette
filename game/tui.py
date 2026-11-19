@@ -697,7 +697,7 @@ class Screen:
 
     def animate_spin(self, render_fn, actor_name: str | None):
         play_sfx("spin")
-        delays = (0.03, 0.03, 0.04, 0.05, 0.07, 0.09, 0.12)
+        delays = (0.025, 0.025, 0.03, 0.03, 0.035, 0.04, 0.05, 0.06, 0.075, 0.095, 0.12)
         note = f"{actor_name} spins the cylinder..." if actor_name else "Spinning the cylinder..."
         for wait in delays:
             self.spin_phase = (self.spin_phase + 1) % len(cylinder_frames)

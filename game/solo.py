@@ -146,7 +146,7 @@ def play_solo(win, player_name: str, rule_mode: str = "open", bullets: int = 1):
                         screen.animate_spin(lambda **kw: render(active_name=player_name, **kw), actor_name=None)
             else:
                 render(whisper=f"{opp_name} studies the cylinder...", hints=[("WAIT", f"{opp_name}'s turn")], active_name=opp_name)
-                time.sleep(0.9)
+                time.sleep(0.75)
 
                 if secrets.randbelow(3) == 0:
                     w_line = stranger_whispers[secrets.randbelow(len(stranger_whispers))]

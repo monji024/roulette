@@ -88,7 +88,7 @@ def play_solo(win, player_name: str, rule_mode: str = "open", bullets: int = 1):
 
                 while True:
                     render(whisper=pre_line, hints=hints, modal=modal, active_name=player_name)
-                    key = read_nav_key(win, 250)
+                    key = read_nav_key(win, 180)
                     if key == -1:
                         if modal is None:
                             screen.spin_phase = (screen.spin_phase + 1) % len(cylinder_frames)

@@ -16,7 +16,7 @@ from game.narrator import line
 from game.revolver import Revolver
 
 default_chambers = 6
-room_join_timeout = 180
+room_join_timeout = 300
 valid_modes = {"open", "classic", "spin"}
 
 

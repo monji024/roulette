@@ -419,7 +419,7 @@ def serve_forever(host: str, port: int):
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((host, port))
-    srv.listen(8)
+    srv.listen(16)
     print(f"[server] ROULETTE server listening on {host}:{port}")
     try:
         while True:

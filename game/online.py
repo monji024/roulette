@@ -15,7 +15,7 @@ from game.sound import toggle_mute
 from game.tui import Screen, c_gold, c_green, c_red, read_nav_key, taunts
 
 server_script = Path(__file__).resolve().parent.parent / "server" / "main.py"
-connect_timeout = 5
+connect_timeout = 10
 default_port = 5555
 
 

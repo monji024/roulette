@@ -254,7 +254,7 @@ class OnlineSession:
                 self._log(f"{actor} - click." if survived else f"{actor} - BANG.")
                 idle_whisper = narration
                 self._render(whisper=narration)
-                time.sleep(0.6)
+                time.sleep(0.45)
             elif etype == "opponent_left":
                 self._wait_any_key(lambda: self.screen.draw_notice("OPPONENT LEFT", ["Your opponent walked away."], hints=[("ANY KEY", "Return")]))
                 return

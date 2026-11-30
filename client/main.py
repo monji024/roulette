@@ -16,7 +16,7 @@ from game.tui import init_theme, run_form, run_menu, run_rules_screen, run_stats
 
 menu_items = [
     ("1", "Play Solo", "face The Stranger right now"),
-    ("2", "Host Room", "open an online 2-player room"),
+    ("2", "Host Room", "host an online 2-player match"),
     ("3", "Join Room", "join a friend's room"),
     ("4", "Rules", "real Russian Roulette laws"),
     ("5", "Record", "survival & death record"),

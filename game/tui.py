@@ -30,7 +30,7 @@ c_blood = 8
 
 def init_theme():
     try:
-        curses.set_escdelay(30)
+        curses.set_escdelay(25)
     except AttributeError:
         pass
     curses.curs_set(0)

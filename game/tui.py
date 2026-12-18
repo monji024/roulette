@@ -33,7 +33,10 @@ def init_theme():
         curses.set_escdelay(25)
     except AttributeError:
         pass
-    curses.curs_set(0)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
     curses.noecho()
     curses.cbreak()
     if curses.has_colors():
@@ -70,6 +73,7 @@ def safe_add(win, y: int, x: int, text: str, attr: int = 0):
     max_y, max_x = win.getmaxyx()
     if y < 0 or y >= max_y or x >= max_x:
         return
+    text = "".join(ch if ch.isprintable() else " " for ch in str(text))
     if x < 0:
         text = text[-x:]
         x = 0
@@ -167,19 +171,27 @@ def read_nav_key(win, timeout_ms: int = -1) -> int:
     if key == 27:
         win.timeout(25)
         nxt = win.getch()
-        win.timeout(timeout_ms)
         if nxt == -1:
+            win.timeout(timeout_ms)
             return 27
         if nxt in (ord("["), ord("O")):
-            win.timeout(25)
             code = win.getch()
             win.timeout(timeout_ms)
-            return {
+            arrows = {
                 ord("A"): curses.KEY_UP,
                 ord("B"): curses.KEY_DOWN,
                 ord("C"): curses.KEY_RIGHT,
                 ord("D"): curses.KEY_LEFT,
-            }.get(code, 27)
+            }
+            if code in arrows:
+                return arrows[code]
+            while code != -1 and not (0x40 <= code <= 0x7E):
+                win.timeout(25)
+                code = win.getch()
+                win.timeout(timeout_ms)
+            return 27
+        curses.ungetch(nxt)
+        win.timeout(timeout_ms)
         return 27
     return key
 
@@ -298,14 +310,14 @@ def run_menu(win, items: list[tuple[str, str, str]]) -> str:
             return hotkeys[key]
 
 
-def run_form(win, title: str, fields: list[dict]) -> dict | None:
+def run_form(win, title: str, fields: list[dict], validate=None) -> dict | None:
     curses.flushinp()
     values = {f["key"]: f["default"] for f in fields}
     cursor = 0
     error_text = ""
 
     while True:
-        if not too_small(win, 15, 48):
+        if not too_small(win, 15, 56):
             h, w = win.getmaxyx()
             win.erase()
             bw = min(70, w - 2)
@@ -348,10 +360,12 @@ def run_form(win, title: str, fields: list[dict]) -> dict | None:
 
             y += 1
             submit_attr = pair(c_inv_red, curses.A_BOLD) if cursor == len(fields) else pair(c_normal)
-            draw_centered(win, min(y, top + bh - 2), left + 2, bw - 4, "  START  ", submit_attr)
+            submit_y = min(y, top + bh - 2)
+            draw_centered(win, submit_y, left + 2, bw - 4, "  START  ", submit_attr)
 
             if error_text:
-                draw_centered(win, top + bh - 1, left + 2, bw - 4, f" {error_text} ", pair(c_inv_red, curses.A_BOLD))
+                error_y = min(submit_y + 1, top + bh - 2)
+                draw_centered(win, error_y, left + 2, bw - 4, f" {error_text} ", pair(c_inv_red, curses.A_BOLD))
 
             draw_footer(win, [("UP/DOWN", "Field"), ("LEFT/RIGHT", "Option"), ("ENTER", "Next"), ("ESC", "Back")])
             win.noutrefresh()
@@ -373,7 +387,10 @@ def run_form(win, title: str, fields: list[dict]) -> dict | None:
                 if missing:
                     error_text = f"{missing[0]} is required"
                 else:
-                    return values
+                    if validate is not None:
+                        error_text = validate(values) or ""
+                    if not error_text:
+                        return values
         else:
             field = fields[cursor]
             fkey = field["key"]
@@ -406,7 +423,7 @@ def run_stats_screen(win, stats: dict):
     recent = stats["history"][-6:][::-1]
 
     while True:
-        if not too_small(win, 16, 48):
+        if not too_small(win, 16, 64):
             h, w = win.getmaxyx()
             win.erase()
             bw = min(72, w - 2)
@@ -429,7 +446,9 @@ def run_stats_screen(win, stats: dict):
                 for entry in recent:
                     if y >= top + bh - 1:
                         break
-                    res = str(entry["result"]).upper()
+                    if not isinstance(entry, dict):
+                        continue
+                    res = str(entry.get("result", "-")).upper()
                     st = pair(c_green, curses.A_BOLD) if res == "WIN" else pair(c_red, curses.A_BOLD)
                     safe_add(win, y, left + 4, f"{res:<10}", st)
                     room_str = str(entry.get("room_name", "-"))[:17]
@@ -589,8 +608,9 @@ class Screen:
         flash: str | None = None,
         spin_step: int | None = None,
         modal: str | None = None,
+        active_is_me: bool | None = None,
     ):
-        if too_small(self.win, 16, 48):
+        if too_small(self.win, 20, 50):
             return
         h, w = self.win.getmaxyx()
         self.win.erase()
@@ -599,11 +619,18 @@ class Screen:
         pad_x = max(2, (w - usable_w) // 2)
 
         mode_label = rule_names.get(rule_mode, rule_mode)
-        safe_add(self.win, 1, pad_x, f"▓ {room}  │  round {max(1, round_num)}  │  {bullets}/{chambers} live", pair(c_red, curses.A_BOLD))
+        header = f"▓ {room}  │  round {max(1, round_num)}  │  {bullets}/{chambers} live"
+        budget = max(0, usable_w - len(mode_label) - 2)
+        safe_add(self.win, 1, pad_x, header[:budget] if len(header) > budget else header, pair(c_red, curses.A_BOLD))
         safe_add(self.win, 1, pad_x + usable_w - len(mode_label), mode_label, pair(c_dim, curses.A_DIM))
 
-        my_turn = active_name == my_name
-        opp_turn = active_name == opp_name
+        if active_is_me is None:
+            my_turn = active_name == my_name
+            opp_turn = active_name == opp_name
+        else:
+            has_active = active_name is not None
+            my_turn = has_active and active_is_me
+            opp_turn = has_active and not active_is_me
         my_str = f"{'▸ ' if my_turn else '  '}{my_name[:16]}"
         opp_str = f"{opp_name[:16]}{' ◂' if opp_turn else '  '}"
 

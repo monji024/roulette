@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 import argparse
 import json
-import select
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -17,7 +17,44 @@ from game.revolver import Revolver
 
 default_chambers = 6
 room_join_timeout = 300
+handshake_timeout = 10
+line_limit = 8192
 valid_modes = {"open", "classic", "spin"}
+
+
+def clean_text(raw, limit: int, fallback: str = "") -> str:
+    if raw is None:
+        return fallback
+    text = "".join(ch if ch.isprintable() else " " for ch in str(raw)).strip()
+    if not text:
+        return fallback
+    return text[:limit]
+
+
+def clamp_int(raw, fallback: int, low: int, high: int) -> int:
+    if isinstance(raw, bool):
+        return fallback
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return fallback
+    return max(low, min(high, value))
+
+
+def read_message(fh) -> dict | None:
+    try:
+        raw = fh.readline(line_limit + 1)
+    except (OSError, ValueError):
+        return None
+    if not raw:
+        return None
+    if len(raw) > line_limit and not raw.endswith(b"\n"):
+        return None
+    try:
+        msg = json.loads(raw.decode("utf-8").strip())
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return msg if isinstance(msg, dict) else None
 
 
 @dataclass
@@ -29,14 +66,16 @@ class Player:
     wins: int = 0
     alive: bool = True
     send_lock: threading.Lock = field(default_factory=threading.Lock)
+    left: bool = False
 
     def send(self, msg: dict) -> bool:
-        if self.conn is None:
+        conn = self.conn
+        if conn is None:
             return False
+        data = (json.dumps(msg) + "\n").encode("utf-8")
         try:
-            data = (json.dumps(msg) + "\n").encode("utf-8")
             with self.send_lock:
-                self.conn.sendall(data)
+                conn.sendall(data)
             return True
         except OSError:
             return False
@@ -44,16 +83,27 @@ class Player:
     def recv_line(self) -> dict | None:
         if self.file is None:
             return None
-        try:
-            raw = self.file.readline()
-        except OSError:
-            return None
-        if not raw:
-            return None
-        try:
-            return json.loads(raw.decode("utf-8").strip())
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return None
+        return read_message(self.file)
+
+    def close(self) -> None:
+        fh, conn = self.file, self.conn
+        self.file = None
+        self.conn = None
+        if conn is not None:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        if fh is not None:
+            try:
+                fh.close()
+            except (OSError, ValueError):
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
 
 
 @dataclass
@@ -93,15 +143,27 @@ class RoomRegistry:
             room.guest = guest
             return room
 
-    def remove(self, name: str):
+    def remove(self, name: str, room: Room | None = None) -> bool:
         with self._lock:
-            self._rooms.pop(name, None)
+            existing = self._rooms.get(name)
+            if existing is None or (room is not None and existing is not room):
+                return False
+            del self._rooms[name]
+            return True
+
+    def remove_waiting(self, name: str, room: Room) -> bool:
+        with self._lock:
+            existing = self._rooms.get(name)
+            if existing is room and room.guest is None and not room.ready_event.is_set():
+                del self._rooms[name]
+                return True
+            return False
 
 
 registry = RoomRegistry()
 
 
-def broadcast(room: Room, msg: dict):
+def broadcast(room: Room, msg: dict) -> None:
     room.host.send(msg)
     if room.guest is not None:
         room.guest.send(msg)
@@ -114,11 +176,11 @@ def series_map(room: Room) -> dict[str, int]:
     return res
 
 
-def player_info(p: Player) -> dict:
-    return {"player_id": p.player_id, "name": p.name, "alive": p.alive}
+def player_info(player: Player) -> dict:
+    return {"player_id": player.player_id, "name": player.name, "alive": player.alive}
 
 
-def room_snapshot(room: Room, active_name: str | None = None) -> dict:
+def room_snapshot(room: Room, active_name: str | None = None, active_id: int | None = None) -> dict:
     players = {"1": player_info(room.host)}
     if room.guest is not None:
         players["2"] = player_info(room.guest)
@@ -128,6 +190,7 @@ def room_snapshot(room: Room, active_name: str | None = None) -> dict:
         "series": series_map(room),
         "players": players,
         "active_name": active_name,
+        "active_id": active_id,
         "cylinder": room.revolver.state(),
     }
 
@@ -139,7 +202,7 @@ def handle_turn(room: Room, player: Player) -> bool:
             "type": "cylinder_spin",
             "actor_name": player.name,
             "narration": line("SPIN"),
-            "snapshot": room_snapshot(room, active_name=player.name),
+            "snapshot": room_snapshot(room, player.name, player.player_id),
         })
 
     can_spin = room.rule_mode == "open"
@@ -149,7 +212,7 @@ def handle_turn(room: Room, player: Player) -> bool:
         "name": player.name,
         "can_spin": can_spin,
         "narration": line("PRE_TRIGGER"),
-        "snapshot": room_snapshot(room, active_name=player.name),
+        "snapshot": room_snapshot(room, player.name, player.player_id),
     })
 
     chosen = "pull"
@@ -157,16 +220,17 @@ def handle_turn(room: Room, player: Player) -> bool:
         msg = player.recv_line()
         if msg is None:
             player.alive = False
+            player.left = True
             broadcast(room, {"type": "opponent_left", "player_id": player.player_id})
             return False
         if msg.get("type") == "taunt":
-            text = str(msg.get("text") or "").strip()[:60]
+            text = clean_text(msg.get("text"), 60)
             if text:
                 broadcast(room, {
                     "type": "taunt",
                     "sender": player.name,
                     "text": text,
-                    "snapshot": room_snapshot(room, active_name=player.name),
+                    "snapshot": room_snapshot(room, player.name, player.player_id),
                 })
             continue
         chosen = str(msg.get("action") or "pull").strip().lower()
@@ -178,7 +242,7 @@ def handle_turn(room: Room, player: Player) -> bool:
             "type": "cylinder_spin",
             "actor_name": player.name,
             "narration": line("RESPIN"),
-            "snapshot": room_snapshot(room, active_name=player.name),
+            "snapshot": room_snapshot(room, player.name, player.player_id),
         })
 
     is_hit = room.revolver.pull_trigger()
@@ -195,7 +259,7 @@ def handle_turn(room: Room, player: Player) -> bool:
         "name": player.name,
         "survived": survived,
         "narration": narration,
-        "snapshot": room_snapshot(room, active_name=player.name),
+        "snapshot": room_snapshot(room, player.name, player.player_id),
     })
 
     if not player.alive:
@@ -213,8 +277,10 @@ def handle_turn(room: Room, player: Player) -> bool:
     return player.alive
 
 
-def resolve_game_over(room: Room):
+def resolve_game_over(room: Room) -> None:
     host, guest = room.host, room.guest
+    if guest is None:
+        return
     if not host.alive and guest.alive:
         guest.wins += 1
         winner_id, reason = 2, f"{host.name} drew the live chamber"
@@ -235,38 +301,53 @@ def resolve_game_over(room: Room):
 
 
 def await_rematch(room: Room) -> bool:
-    votes = {}
+    votes: dict[int, bool] = {}
+    lock = threading.Lock()
+    done = threading.Event()
 
-    def read_vote(p: Player):
-        msg = p.recv_line()
-        votes[p.player_id] = bool(msg and msg.get("type") == "rematch" and msg.get("accept"))
+    def read_vote(player: Player):
+        msg = player.recv_line()
+        accept = bool(msg and msg.get("type") == "rematch" and msg.get("accept"))
+        with lock:
+            votes[player.player_id] = accept
+            complete = len(votes) == 2 or not accept
+        if complete:
+            done.set()
 
-    t1 = threading.Thread(target=read_vote, args=(room.host,), daemon=True)
-    t2 = threading.Thread(target=read_vote, args=(room.guest,), daemon=True)
-    t1.start()
-    t2.start()
-    t1.join(timeout=60)
-    t2.join(timeout=60)
-    return votes.get(1, False) and votes.get(2, False)
+    threads = [
+        threading.Thread(target=read_vote, args=(room.host,), daemon=True),
+        threading.Thread(target=read_vote, args=(room.guest,), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    done.wait(timeout=60)
+    with lock:
+        return votes.get(1, False) and votes.get(2, False)
 
 
-def reset_match(room: Room):
+def reset_match(room: Room) -> None:
     room.round_number = 0
     room.host.alive = True
-    room.guest.alive = True
+    room.host.left = False
+    if room.guest is not None:
+        room.guest.alive = True
+        room.guest.left = False
 
 
-def run_match(room: Room):
+def run_match(room: Room) -> None:
     try:
         while True:
             reset_match(room)
-            turn_order = [room.host, room.guest] if secrets.randbelow(2) == 0 else [room.guest, room.host]
+            turn_order = [room.host, room.guest]
+            if secrets.randbelow(2) == 1:
+                turn_order.reverse()
             starter = turn_order[0]
+
             broadcast(room, {
                 "type": "coin_flip",
                 "starter_id": starter.player_id,
                 "starter_name": starter.name,
-                "snapshot": room_snapshot(room, active_name=starter.name),
+                "snapshot": room_snapshot(room, starter.name, starter.player_id),
             })
 
             room.revolver.load(room.bullets)
@@ -274,7 +355,7 @@ def run_match(room: Room):
                 "type": "cylinder_spin",
                 "actor_name": None,
                 "narration": line("SPIN"),
-                "snapshot": room_snapshot(room, active_name=starter.name),
+                "snapshot": room_snapshot(room, starter.name, starter.player_id),
             })
 
             aborted = False
@@ -284,7 +365,7 @@ def run_match(room: Room):
                     if not player.alive:
                         continue
                     if not handle_turn(room, player):
-                        if room.host.alive and room.guest.alive:
+                        if player.left or room.host.left or room.guest.left:
                             aborted = True
                         break
                 if not room.host.alive or not room.guest.alive or aborted:
@@ -298,13 +379,10 @@ def run_match(room: Room):
                 break
             broadcast(room, {"type": "rematch_start", "snapshot": room_snapshot(room)})
     finally:
-        registry.remove(room.name)
-        for p in (room.host, room.guest):
-            if p and p.conn:
-                try:
-                    p.conn.close()
-                except OSError:
-                    pass
+        registry.remove(room.name, room)
+        room.host.close()
+        if room.guest is not None:
+            room.guest.close()
 
 
 def host_still_connected(conn: socket.socket) -> bool:
@@ -324,36 +402,44 @@ def wait_for_guest(room: Room, conn: socket.socket) -> bool:
             return True
         if not host_still_connected(conn):
             return False
-    return False
+    return room.ready_event.is_set()
 
 
-def clamp_int(val, default: int, lo: int, hi: int) -> int:
+def close_socket(fh, conn: socket.socket) -> None:
+    if fh is not None:
+        try:
+            fh.close()
+        except (OSError, ValueError):
+            pass
     try:
-        parsed = int(val)
-    except (TypeError, ValueError):
-        return default
-    return max(lo, min(hi, parsed))
-
-
-def onboard_connection(conn: socket.socket, addr):
-    fh = conn.makefile("rb")
-    try:
-        raw = fh.readline()
-        if not raw:
-            conn.close()
-            return
-        hello = json.loads(raw.decode("utf-8").strip())
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         conn.close()
+    except OSError:
+        pass
+
+
+def onboard_connection(conn: socket.socket, addr) -> None:
+    fh = None
+    try:
+        conn.settimeout(handshake_timeout)
+        fh = conn.makefile("rb")
+        hello = read_message(fh)
+        if hello is None:
+            raise ConnectionError
+        conn.settimeout(None)
+    except (OSError, ConnectionError):
+        close_socket(fh, conn)
         return
 
     msg_type = hello.get("type")
-    room_name = str(hello.get("room") or "").strip()
-    player_name = str(hello.get("name") or "Player").strip() or "Player"
+    room_name = clean_text(hello.get("room"), 24)
+    player_name = clean_text(hello.get("name"), 18, "Player")
 
     if not room_name:
-        conn.sendall((json.dumps({"type": "room_error", "message": "A room name is required."}) + "\n").encode())
-        conn.close()
+        try:
+            conn.sendall((json.dumps({"type": "room_error", "message": "A room name is required."}) + "\n").encode())
+        except OSError:
+            pass
+        close_socket(fh, conn)
         return
 
     if msg_type == "host":
@@ -361,14 +447,14 @@ def onboard_connection(conn: socket.socket, addr):
         if rule_mode not in valid_modes:
             rule_mode = "open"
         bullets = clamp_int(hello.get("bullets"), 1, 1, default_chambers - 1)
-        player = Player(player_id=1, name=player_name, conn=conn, file=fh)
-        room = registry.create(room_name, player, rule_mode, default_chambers, bullets)
+        host = Player(player_id=1, name=player_name, conn=conn, file=fh)
+        room = registry.create(room_name, host, rule_mode, default_chambers, bullets)
         if room is None:
-            player.send({"type": "room_error", "message": f"Room '{room_name}' already exists."})
-            conn.close()
+            host.send({"type": "room_error", "message": f"Room '{room_name}' already exists."})
+            host.close()
             return
 
-        player.send({
+        host.send({
             "type": "welcome",
             "player_id": 1,
             "room": room_name,
@@ -376,27 +462,25 @@ def onboard_connection(conn: socket.socket, addr):
             "chambers": default_chambers,
             "bullets": bullets,
         })
-        player.send({"type": "waiting_for_opponent"})
-        print(f"[server] Room '{room_name}' created by '{player_name}' ({rule_mode}, {bullets}/{default_chambers}) from {addr}")
+        host.send({"type": "waiting_for_opponent"})
+        print(f"[server] Room '{room_name}' created by '{player_name}' ({rule_mode}, {bullets}/{default_chambers}) from {addr}", flush=True)
 
-        if not wait_for_guest(room, conn):
-            player.send({"type": "room_error", "message": "No opponent joined in time."})
-            registry.remove(room_name)
-            try:
-                conn.close()
-            except OSError:
-                pass
+        if wait_for_guest(room, conn):
+            return
+        if registry.remove_waiting(room_name, room):
+            host.send({"type": "room_error", "message": "No opponent joined in time."})
+            host.close()
         return
 
     if msg_type == "join":
-        player = Player(player_id=2, name=player_name, conn=conn, file=fh)
-        room = registry.attach_guest(room_name, player)
+        guest = Player(player_id=2, name=player_name, conn=conn, file=fh)
+        room = registry.attach_guest(room_name, guest)
         if room is None:
-            player.send({"type": "room_error", "message": f"Room '{room_name}' was not found or is already full."})
-            conn.close()
+            guest.send({"type": "room_error", "message": f"Room '{room_name}' was not found or is already full."})
+            guest.close()
             return
 
-        player.send({
+        guest.send({
             "type": "welcome",
             "player_id": 2,
             "room": room_name,
@@ -404,27 +488,41 @@ def onboard_connection(conn: socket.socket, addr):
             "chambers": room.chambers,
             "bullets": room.bullets,
         })
-        room.host.send({"type": "opponent_joined", "name": player.name})
-        player.send({"type": "opponent_joined", "name": room.host.name})
-        print(f"[server] '{player_name}' joined room '{room_name}' from {addr}")
+        guest.send({"type": "opponent_joined", "name": room.host.name})
+        room.host.send({"type": "opponent_joined", "name": guest.name})
+        print(f"[server] '{player_name}' joined room '{room_name}' from {addr}", flush=True)
         room.ready_event.set()
         threading.Thread(target=run_match, args=(room,), daemon=True).start()
         return
 
-    conn.sendall((json.dumps({"type": "room_error", "message": "Unknown request type."}) + "\n").encode())
-    conn.close()
+    try:
+        conn.sendall((json.dumps({"type": "room_error", "message": "Unknown request type."}) + "\n").encode())
+    except OSError:
+        pass
+    close_socket(fh, conn)
 
 
-def serve_forever(host: str, port: int):
+def serve_forever(host: str, port: int, ready_file: str | None = None) -> None:
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((host, port))
-    srv.listen(16)
-    print(f"[server] ROULETTE server listening on {host}:{port}")
+    try:
+        srv.bind((host, port))
+        srv.listen(16)
+    except OSError:
+        srv.close()
+        raise
+    print(f"[server] ROULETTE server listening on {host}:{port}", flush=True)
+    if ready_file:
+        try:
+            Path(ready_file).write_text("ready\n", encoding="utf-8")
+        except OSError:
+            pass
     try:
         while True:
             conn, addr = srv.accept()
             threading.Thread(target=onboard_connection, args=(conn, addr), daemon=True).start()
+    except KeyboardInterrupt:
+        print("\n[server] Shutting down.")
     finally:
         srv.close()
 
@@ -433,11 +531,15 @@ def main():
     parser = argparse.ArgumentParser(description="ROULETTE multi-room match server")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address")
     parser.add_argument("--port", type=int, default=5555, help="Bind port")
+    parser.add_argument("--ready-file", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
     try:
-        serve_forever(args.host, args.port)
-    except KeyboardInterrupt:
-        print("\n[server] Shutting down.")
+        serve_forever(args.host, args.port, ready_file=args.ready_file)
+    except OSError as exc:
+        print(f"[server] Could not bind {args.host}:{args.port}: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

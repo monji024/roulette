@@ -29,6 +29,7 @@ fallback_lines = {
     "DEATH": "The chamber was not empty.",
     "OPPONENT_TURN": "Your opponent lifts the revolver.",
     "VICTORY": "The room falls still. You are the only one left standing.",
+    "LAST_CHANCE": "Your score was enough. Something was traded so you could keep breathing.",
     "FAREWELL": "The lamp goes dark.",
     "RULES": "Two players. One six-chamber revolver. No odds meter. No undo.",
     "ROOM": "Waiting for the other player to join.",

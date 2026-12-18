@@ -45,6 +45,38 @@ def parse_port(raw: str) -> int:
     return default_port
 
 
+def validate_port_field(raw) -> str:
+    cleaned = str(raw).strip()
+    if not cleaned.isdigit():
+        return "Port must be a number from 1 to 65535"
+    if not (1 <= int(cleaned) <= 65535):
+        return "Port must be between 1 and 65535"
+    return ""
+
+
+def validate_host_form(values: dict) -> str:
+    err = validate_port_field(values.get("port", ""))
+    if err:
+        return err
+    if values.get("server_mode") == "remote":
+        address = str(values.get("address", "")).strip()
+        if not address:
+            return "Remote IP is required for a remote host"
+        if any(ch.isspace() for ch in address):
+            return "Remote IP cannot contain spaces"
+    return ""
+
+
+def validate_join_form(values: dict) -> str:
+    err = validate_port_field(values.get("port", ""))
+    if err:
+        return err
+    address = str(values.get("address", "")).strip()
+    if any(ch.isspace() for ch in address):
+        return "Server IP cannot contain spaces"
+    return ""
+
+
 def handle_solo(win):
     fields = [
         {"key": "name", "label": "Your Name", "kind": "text", "default": "Player", "max_len": 18},
@@ -98,15 +130,13 @@ def handle_host(win):
         {"key": "address", "label": "Remote IP", "kind": "text", "default": "", "placeholder": "blank for local", "max_len": 32},
         {"key": "port", "label": "Port", "kind": "text", "default": str(default_port), "max_len": 5},
     ]
-    data = run_form(win, "HOST A ROOM", fields)
+    data = run_form(win, "HOST A ROOM", fields, validate=validate_host_form)
     if data is None:
         return
     name = str(data["name"]).strip() or "Player"
     room = str(data["room"]).strip() or "cellar"
     port = parse_port(str(data["port"]))
     address = str(data["address"]).strip() if data["server_mode"] == "remote" else None
-    if data["server_mode"] == "remote" and not address:
-        return
     host_game(
         win,
         name,
@@ -125,15 +155,13 @@ def handle_join(win):
         {"key": "address", "label": "Server IP", "kind": "text", "default": "127.0.0.1", "required": True, "max_len": 32},
         {"key": "port", "label": "Port", "kind": "text", "default": str(default_port), "max_len": 5},
     ]
-    data = run_form(win, "JOIN A ROOM", fields)
+    data = run_form(win, "JOIN A ROOM", fields, validate=validate_join_form)
     if data is None:
         return
     name = str(data["name"]).strip() or "Player"
     room = str(data["room"]).strip() or "cellar"
     address = str(data["address"]).strip()
     port = parse_port(str(data["port"]))
-    if not address:
-        return
     join_game(win, name, room, address, port=port)
 
 

@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="r.gif" alt="Roulette" width="480">
+  <img src="media/r.gif" alt="Roulette" width="480">
 </p>
 
 <p align="center">
@@ -48,23 +48,23 @@ Two players share one gun, a live TCP connection, and the same question every tu
 
 > Is the next one the real one?
 
-The entire game engine (logic, networking, and user interface) is written in **Python**.  
-A separate narrative layer written in **Ruby** builds the atmosphere and storytelling.  
-Ruby is optional — the game works without it, just with a simpler experience.
+**Python** runs the whole game: the logic, networking, and terminal UI.  
+Ruby sits alongside it as a separate narrative layer, building the atmosphere and telling the story.  
+Ruby is optional — without it, the game still works, just with a simpler experience.
 
 ---
 
 ## ⚠ Game Rules
 
-By running and entering the game, you accept these rules:
+By launching the game and entering a table, you accept these rules:
 
 1. **Entering the game means you have accepted the rules.**  
-   This warning is shown only once. The rules screen appears a single time before you host or join. That is the only warning you will receive.
+   This warning appears only once. The rules screen comes up a single time before you host or join. That is the only warning you will get.
 
 2. **You are not allowed to run this game inside virtual machines.**  
-   This game is designed for a real, direct environment — not for execution inside a VM.
+   This game is built for a real, direct environment — not for running inside a VM.
 
-> If you believe in God, when the cylinder is pointed at your head… say it will save you
+> If you believe in God, when the cylinder is pointed at your head… say it will save you.
 
 ---
 
@@ -73,7 +73,7 @@ By running and entering the game, you accept these rules:
 | Component     | Version / Notes                          |
 |---------------|------------------------------------------|
 | Python        | 3.10 or higher                           |
-| Ruby          | Optional (recommended for full narrative)|
+| Ruby          | Optional (recommended for the full narrative) |
 | Network       | Two machines that can reach each other via TCP |
 
 ---
@@ -92,7 +92,7 @@ source .venv/bin/activate
 python3 client/main.py
 ```
 
-If Ruby is not installed:
+If Ruby is not installed, add it:
 
 ```bash
 # Debian / Ubuntu
@@ -113,31 +113,30 @@ install.bat
 python client\main.py
 ```
 
-If Ruby is not installed, download it from [rubyinstaller.org](https://rubyinstaller.org)
+If Ruby is not installed, grab it from [rubyinstaller.org](https://rubyinstaller.org).
 
 ---
 
 ## How to Play
 
-1. One player hosts the game
-2. The second player joins using the host’s IP and port
+1. One player hosts a table
+2. The second player joins with the host’s IP and port
 3. Both players share the same revolver
-4. On every turn the only question that matters is asked
+4. Every turn comes down to one question
 5. There is no going back
-
 
 ---
 
 ## Contributing
 
-Contributions are welcome.
+Contributions are welcome — bug fixes, polish, and new ideas alike.
 
 1. Fork the repository
 2. Create a feature branch
 3. Commit your changes
 4. Open a Pull Request
 
-Please keep the spirit of the game intact
+Please keep the spirit of the game intact.
 
 ---
 
@@ -148,5 +147,5 @@ Please keep the spirit of the game intact
 ---
 
 <p align="center">
-  <sub>Six chambers. One truth. No going back</sub>
+  <sub>Six chambers. One truth. No going back.</sub>
 </p>

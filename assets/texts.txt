@@ -5,6 +5,7 @@ You did not come here to win. You came here to find out.
 The door behind you no longer feels like an exit.
 Six chambers. Cold steel. A quiet room.
 In this game, nobody cheats — the iron settles everything.
+Nobody talks on the way in. That's how you know everyone means it.
 
 [QUOTE]
 "Fortune is a blind gunman; she never looks where the barrel points."
@@ -15,6 +16,7 @@ In this game, nobody cheats — the iron settles everything.
 "Fate does not negotiate. It only rotates."
 "When the steel touches your temple, every excuse leaves the room."
 "Two sit down. Only one stands up to turn off the lamp."
+"The gun doesn't hate you. That's almost worse."
 
 [SPIN]
 The cylinder spins. Metal whispers against metal.
@@ -22,12 +24,14 @@ You flick the drum shut. Something heavy settles inside.
 The steel blurs under the lamp, then locks with a dry snap.
 For a moment, even the silence holds its breath.
 The weight in your hand has not changed. Your certainty has.
+The sound it makes is small. Somehow that makes it worse.
 
 [RESPIN]
 You swing the cylinder out and spin it hard.
 Every empty click before this moment is erased.
 Fresh momentum. Blind steel. Back to the dark.
 You refused the chamber you were handed and asked fate again.
+You spin it again because waiting was getting under your skin.
 
 [PRE_TRIGGER]
 One decision remains.
@@ -36,6 +40,7 @@ Cold iron against warm skin.
 Somewhere between nerve and fate, the finger rests on the trigger.
 The table waits. Do not blink.
 Six chambers. One truth.
+It's just you, the trigger, and a room that's gone very quiet.
 
 [SURVIVE]
 Click. Nothing happens. Everything happens.
@@ -44,6 +49,7 @@ You are still here. That is not the same as being safe.
 Borrowed air tastes colder than the last breath.
 Your pulse returns first. Your voice, a moment later.
 Survival at this table is never a reward — only a postponement.
+The click hits your ears before your brain catches up. Then you breathe again.
 
 [DEATH]
 The chamber was not empty.
@@ -51,41 +57,49 @@ The lamp swings once above an empty chair.
 No further moves remain.
 There is no undo for this kind of silence.
 Smoke curls toward the ceiling. The table is settled.
+One loud second. Then the room goes back to being quiet.
 
 [OPPONENT_TURN]
 Across the table, your opponent lifts the revolver.
 It is not your turn. There is nothing to do but watch.
 Someone else's hand on the steel. Someone else's silence.
 Your opponent's breathing is the only sound in the room.
+You watch their hand. You tell yourself it doesn't shake. Yours does.
 
 [VICTORY]
 The table falls still. You are the only one left standing.
 The lamp hums over an empty chair across from you.
 You set the revolver down. Your hand is finally quiet.
 The silence after survival is heavier than before.
+You don't feel like celebrating. Mostly you're just glad to be the one still sitting there.
 
 [LAST_CHANCE]
 Your score was enough. Something was traded so you could keep breathing.
 The hammer fell on brass, yet the house took points instead of blood.
 A price was paid. This reprieve will never come a second time.
 You bought one more breath. Spend it carefully.
+The house let you off easy this time. Don't count on it again.
 
 [RULES]
 Two players. One six-chamber revolver. No odds meter. No bluff.
 Every click is real steel. Every turn narrows the room.
 You sit down knowing only one person walks out.
+No referee. No second gun. Just the two of you and six chambers.
 
 [ROOM]
 The room waits for a second name across the table.
 One chair is still empty under the lamp.
 Waiting is its own kind of quiet dread.
+Two chairs. One lamp. Nobody's in a hurry to sit down first.
 
 [COIN_FLIP]
 A heavy silver coin spins under the yellow lamp.
 Heads or tails decides who touches cold steel first.
 Neither seat gets a favor. The coin chooses.
+The coin lands. One of you reaches for the gun a little slower than the other.
 
 [FAREWELL]
 The lamp goes dark.
 The room forgets you were ever here.
 Somewhere, the cylinder is already turning for someone else.
+Nobody says goodbye. Nobody really has to.

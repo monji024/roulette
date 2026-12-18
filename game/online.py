@@ -1,12 +1,15 @@
 import curses
 import json
 import queue
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
+
 from game.art import cylinder_frames
 from game.loss import handle_loss
 from game.narrator import random_quote
@@ -17,10 +20,24 @@ from game.tui import Screen, c_gold, c_green, c_red, read_nav_key, taunts
 server_script = Path(__file__).resolve().parent.parent / "server" / "main.py"
 connect_timeout = 10
 default_port = 5555
+line_limit = 8192
 
 
 class ConnectionFailed(Exception):
     pass
+
+
+def as_int(value, fallback: int = 0) -> int:
+    if isinstance(value, bool):
+        return fallback
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return fallback
+    return fallback
 
 
 class OnlineSession:
@@ -34,56 +51,90 @@ class OnlineSession:
         self.chambers = 6
         self.bullets = bullets
         self.sock = None
+        self._file = None
         self.player_id = None
         self.opponent_name = "Opponent"
         self.series = {"1": 0, "2": 0}
         self.players = {}
         self.rounds_seen = 1
         self.active_name = None
+        self.active_id = None
         self.feed = []
         self._events = queue.Queue()
         self._reader = None
 
     def connect(self, host: str, port: int):
-        try:
-            self.sock = socket.create_connection((host, port), timeout=connect_timeout)
-        except OSError as exc:
-            raise ConnectionFailed(f"Could not reach {host}:{port} ({exc})") from exc
-        self.sock.settimeout(None)
-
-        req = "host" if self.mode == "online-host" else "join"
-        hello = {"type": req, "room": self.room, "name": self.name}
-        if req == "host":
+        request = "host" if self.mode == "online-host" else "join"
+        hello = {"type": request, "room": self.room, "name": self.name}
+        if request == "host":
             hello["rule_mode"] = self.rule_mode
             hello["bullets"] = self.bullets
-        self._send(hello)
 
-        self._reader = threading.Thread(target=self._read_loop, daemon=True)
-        self._reader.start()
-
-    def _send(self, msg: dict):
-        if self.sock is None:
-            return
         try:
-            self.sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
-        except OSError:
-            pass
+            sock = socket.create_connection((host, port), timeout=connect_timeout)
+        except OSError as exc:
+            raise ConnectionFailed(f"Could not reach {host}:{port} ({exc})") from exc
+        self.sock = sock
 
-    def _read_loop(self):
-        fh = self.sock.makefile("rb")
-        while True:
-            try:
-                raw = fh.readline()
-            except OSError:
-                break
+        try:
+            sock.settimeout(connect_timeout)
+            sock.sendall((json.dumps(hello) + "\n").encode("utf-8"))
+            fh = sock.makefile("rb")
+            self._file = fh
+            raw = fh.readline(line_limit + 1)
             if not raw:
-                break
+                raise ConnectionFailed("The server closed the connection.")
+            if len(raw) > line_limit and not raw.endswith(b"\n"):
+                raise ConnectionFailed("Bad reply from the server.")
             try:
-                msg = json.loads(raw.decode("utf-8").strip())
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            self._events.put(msg)
-        self._events.put({"type": "_disconnected"})
+                first = json.loads(raw.decode("utf-8").strip())
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ConnectionFailed("Bad reply from the server.") from exc
+            if not isinstance(first, dict):
+                raise ConnectionFailed("Bad reply from the server.")
+            sock.settimeout(None)
+            self._events.put(first)
+            self._reader = threading.Thread(target=self._read_loop, args=(fh,), daemon=True)
+            self._reader.start()
+        except ConnectionFailed:
+            self.close()
+            raise
+        except socket.timeout as exc:
+            self.close()
+            raise ConnectionFailed("The server did not answer in time.") from exc
+        except OSError as exc:
+            self.close()
+            raise ConnectionFailed(f"Connection failed: {exc}") from exc
+
+    def _send(self, msg: dict) -> bool:
+        sock = self.sock
+        if sock is None:
+            return False
+        try:
+            sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
+            return True
+        except OSError:
+            return False
+
+    def _read_loop(self, fh):
+        try:
+            while True:
+                try:
+                    raw = fh.readline(line_limit + 1)
+                except (OSError, ValueError):
+                    break
+                if not raw:
+                    break
+                if len(raw) > line_limit and not raw.endswith(b"\n"):
+                    break
+                try:
+                    msg = json.loads(raw.decode("utf-8").strip())
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+                if isinstance(msg, dict):
+                    self._events.put(msg)
+        finally:
+            self._events.put({"type": "_disconnected"})
 
     def _poll_event(self):
         try:
@@ -95,24 +146,57 @@ class OnlineSession:
         snap = event.get("snapshot")
         if not isinstance(snap, dict):
             return
-        self.rounds_seen = max(1, int(snap.get("round", self.rounds_seen)))
+        self.rounds_seen = max(1, as_int(snap.get("round"), self.rounds_seen))
         if "rule_mode" in snap:
-            self.rule_mode = str(snap["rule_mode"])
-        if "series" in snap:
-            self.series = snap["series"]
-        if "players" in snap:
-            self.players = snap["players"]
+            self.rule_mode = str(snap.get("rule_mode") or self.rule_mode)
+        series = snap.get("series")
+        if isinstance(series, dict):
+            self.series = {
+                key: max(0, as_int(series.get(key), 0))
+                for key in ("1", "2")
+                if key in series
+            }
+            for key in ("1", "2"):
+                self.series.setdefault(key, 0)
+        players = snap.get("players")
+        if isinstance(players, dict):
+            cleaned = {}
+            for key in ("1", "2"):
+                entry = players.get(key)
+                if isinstance(entry, dict):
+                    cleaned[key] = {
+                        "name": str(entry.get("name") or "Player"),
+                        "alive": bool(entry.get("alive", True)),
+                    }
+            if cleaned:
+                self.players = cleaned
         if "active_name" in snap:
-            self.active_name = snap["active_name"]
-        cyl = snap.get("cylinder")
-        if isinstance(cyl, dict):
-            self.chambers = int(cyl.get("chambers", self.chambers))
-            self.bullets = int(cyl.get("bullets", self.bullets))
+            name = snap.get("active_name")
+            self.active_name = str(name) if isinstance(name, str) else None
+        if "active_id" in snap:
+            raw_id = snap.get("active_id")
+            parsed = as_int(raw_id, 0)
+            self.active_id = parsed if parsed in (1, 2) and not isinstance(raw_id, bool) else None
+        elif "active_name" in snap:
+            if self.active_name is None:
+                self.active_id = None
+            else:
+                matches = [key for key, data in self.players.items() if data.get("name") == self.active_name]
+                self.active_id = int(matches[0]) if len(matches) == 1 else None
+        cylinder = snap.get("cylinder")
+        if isinstance(cylinder, dict):
+            self.chambers = max(2, as_int(cylinder.get("chambers"), self.chambers))
+            self.bullets = max(0, min(self.chambers, as_int(cylinder.get("bullets"), self.bullets)))
+        if self.players and self.player_id in (1, 2):
+            opp_key = "2" if self.player_id == 1 else "1"
+            opp = self.players.get(opp_key)
+            if isinstance(opp, dict) and opp.get("name"):
+                self.opponent_name = str(opp["name"])
 
     def _log(self, text: str):
-        cleaned = text.strip()
+        cleaned = "".join(ch if ch.isprintable() else " " for ch in str(text)).strip()
         if cleaned:
-            self.feed.append(cleaned)
+            self.feed.append(cleaned[:140])
             self.feed = self.feed[-20:]
 
     def _seats(self):
@@ -124,15 +208,24 @@ class OnlineSession:
 
     def _render(self, whisper="", hints=None, flash=None, spin_step=None, modal=None):
         me, opp = self._seats()
+        my_name = str(me.get("name", self.name))
+        opp_name = str(opp.get("name", self.opponent_name))
+        if self.active_id is not None:
+            active_is_me = self.active_id == self.player_id
+        elif self.active_name:
+            active_is_me = self.active_name == my_name and my_name != opp_name
+        else:
+            active_is_me = None
         self.screen.draw_stage(
             room=self.room,
             round_num=self.rounds_seen,
             rule_mode=self.rule_mode,
-            my_name=str(me.get("name", self.name)),
-            opp_name=str(opp.get("name", self.opponent_name)),
+            my_name=my_name,
+            opp_name=opp_name,
             chambers=self.chambers,
             bullets=self.bullets,
             active_name=self.active_name,
+            active_is_me=active_is_me,
             feed=self.feed,
             whisper=whisper,
             hints=hints or [("ESC", "Leave")],
@@ -142,12 +235,15 @@ class OnlineSession:
         )
 
     def _wait_event(self, draw_fn, animate_idle: bool = False):
+        event = self._poll_event()
+        if event is not None:
+            return event
         draw_fn()
         last_tick = time.monotonic()
         while True:
-            ev = self._poll_event()
-            if ev is not None:
-                return ev
+            event = self._poll_event()
+            if event is not None:
+                return event
             key = read_nav_key(self.win, 60)
             if key == curses.KEY_RESIZE:
                 draw_fn()
@@ -172,6 +268,11 @@ class OnlineSession:
                 continue
             return
 
+    def _show_end(self, title: str, text: str):
+        self._wait_any_key(
+            lambda: self.screen.draw_notice(title, [text], hints=[("ANY KEY", "Return")])
+        )
+
     def run(self):
         waiting_title = "CONNECTING"
         waiting_lines = [f"Opening door to room '{self.room}'..."]
@@ -180,9 +281,14 @@ class OnlineSession:
 
         def redraw_idle():
             if in_game:
-                self._render(whisper=idle_whisper, hints=[("WAIT", f"{self.opponent_name}'s turn"), ("ESC", "Leave")])
+                self._render(
+                    whisper=idle_whisper,
+                    hints=[("WAIT", f"{self.opponent_name}'s turn"), ("ESC", "Leave")],
+                )
             else:
-                self.screen.draw_notice(waiting_title, waiting_lines, color=c_red, hints=[("ESC", "Cancel")])
+                self.screen.draw_notice(
+                    waiting_title, waiting_lines, color=c_red, hints=[("ESC", "Cancel")]
+                )
 
         while True:
             event = self._wait_event(redraw_idle, animate_idle=in_game)
@@ -192,13 +298,15 @@ class OnlineSession:
             etype = event.get("type")
 
             if etype == "welcome":
-                self.player_id = event.get("player_id")
-                self.rule_mode = str(event.get("rule_mode", self.rule_mode))
-                self.chambers = int(event.get("chambers", self.chambers))
-                self.bullets = int(event.get("bullets", self.bullets))
+                pid = as_int(event.get("player_id"), 0)
+                if pid in (1, 2):
+                    self.player_id = pid
+                self.rule_mode = str(event.get("rule_mode") or self.rule_mode)
+                self.chambers = max(2, as_int(event.get("chambers"), self.chambers))
+                self.bullets = max(0, min(self.chambers, as_int(event.get("bullets"), self.bullets)))
             elif etype == "room_error":
-                msg = str(event.get("message", "Could not join room."))
-                self._wait_any_key(lambda: self.screen.draw_notice("ROOM CLOSED", [msg], hints=[("ANY KEY", "Return")]))
+                message = str(event.get("message") or "Could not join room.")
+                self._show_end("ROOM CLOSED", message)
                 return
             elif etype == "waiting_for_opponent":
                 in_game = False
@@ -212,34 +320,46 @@ class OnlineSession:
             elif etype == "opponent_joined":
                 self.opponent_name = str(event.get("name") or "Opponent")
                 self._log(f"{self.opponent_name} entered the room.")
-                self.screen.draw_notice("MATCH FOUND", [f"{self.opponent_name} has joined."], hints=[("WAIT", "Starting")])
+                self.screen.draw_notice(
+                    "MATCH FOUND",
+                    [f"{self.opponent_name} has joined."],
+                    hints=[("WAIT", "Starting")],
+                )
                 time.sleep(0.85)
                 in_game = True
             elif etype == "rematch_start":
                 self.feed = ["Both players stayed. Reloading the cylinder..."]
+                idle_whisper = ""
                 in_game = True
             elif etype == "table_closed":
-                self._wait_any_key(lambda: self.screen.draw_notice("ROOM CLOSED", ["Your opponent left the room."], hints=[("ANY KEY", "Return")]))
+                self._show_end("ROOM CLOSED", "Your opponent left the room.")
                 return
             elif etype == "coin_flip":
-                starter = str(event.get("starter_name", "Player"))
+                starter = str(event.get("starter_name") or "Player")
                 self._log(f"{starter} faces the barrel first.")
                 self.screen.animate_coin_toss(starter)
                 in_game = True
             elif etype == "taunt":
-                sender = str(event.get("sender", ""))
-                text = str(event.get("text", ""))
+                sender = str(event.get("sender") or "")
+                text = str(event.get("text") or "")
                 self._log(f'{sender}: "{text}"')
                 idle_whisper = f'{sender} whispers: "{text}"'
             elif etype == "cylinder_spin":
                 actor = event.get("actor_name")
-                self.screen.animate_spin(self._render, actor_name=actor)
-                self._log(f"{actor} spun the cylinder." if actor else "Cylinder loaded and spun.")
+                actor_name = str(actor) if actor else None
+                self.screen.animate_spin(self._render, actor_name=actor_name)
+                if actor_name:
+                    self._log(f"{actor_name} spun the cylinder.")
+                else:
+                    self._log("Cylinder loaded and spun.")
+                in_game = True
             elif etype == "turn":
                 in_game = True
-                narration = str(event.get("narration", ""))
-                if event.get("player_id") == self.player_id:
-                    action = self._prompt_turn(can_spin=bool(event.get("can_spin", False)), whisper=narration)
+                narration = str(event.get("narration") or "")
+                if as_int(event.get("player_id"), 0) == self.player_id:
+                    action = self._prompt_turn(
+                        can_spin=bool(event.get("can_spin")), whisper=narration
+                    )
                     if action is None:
                         return
                     self._send({"type": "action", "action": action})
@@ -247,25 +367,26 @@ class OnlineSession:
                 else:
                     idle_whisper = f"{self.opponent_name} lifts the revolver..."
             elif etype == "result":
-                actor = str(event.get("name", "?"))
+                actor = str(event.get("name") or "?")
                 survived = bool(event.get("survived"))
-                narration = str(event.get("narration", ""))
+                narration = str(event.get("narration") or "")
                 self.screen.animate_pull(self._render, actor, "click" if survived else "bang")
                 self._log(f"{actor} - click." if survived else f"{actor} - BANG.")
                 idle_whisper = narration
                 self._render(whisper=narration)
                 time.sleep(0.45)
             elif etype == "opponent_left":
-                self._wait_any_key(lambda: self.screen.draw_notice("OPPONENT LEFT", ["Your opponent walked away."], hints=[("ANY KEY", "Return")]))
+                self._show_end("OPPONENT LEFT", "Your opponent walked away.")
                 return
             elif etype == "game_over":
                 if not self._finish_match(event):
                     return
                 in_game = False
+                idle_whisper = ""
                 waiting_title = "REMATCH"
                 waiting_lines = [f"Waiting for {self.opponent_name} to decide..."]
             elif etype == "_disconnected":
-                self._wait_any_key(lambda: self.screen.draw_notice("CONNECTION LOST", ["The line went dead."], hints=[("ANY KEY", "Return")]))
+                self._show_end("CONNECTION LOST", "The line went dead.")
                 return
 
     def _prompt_turn(self, can_spin: bool, whisper: str) -> str | None:
@@ -280,13 +401,20 @@ class OnlineSession:
             self._render(whisper=whisper, hints=hints, modal=modal)
             key = read_nav_key(self.win, 60)
             if key == -1:
-                ev = self._poll_event()
-                if ev is not None:
-                    if ev.get("type") in ("opponent_left", "_disconnected"):
-                        self._events.put(ev)
+                event = self._poll_event()
+                if event is not None:
+                    etype = event.get("type")
+                    if etype == "opponent_left":
+                        self._show_end("OPPONENT LEFT", "Your opponent walked away.")
                         return None
-                    if ev.get("type") == "taunt":
-                        self._log(f'{ev.get("sender", "")}: "{ev.get("text", "")}"')
+                    if etype == "table_closed":
+                        self._show_end("ROOM CLOSED", "Your opponent left the room.")
+                        return None
+                    if etype == "_disconnected":
+                        self._show_end("CONNECTION LOST", "The line went dead.")
+                        return None
+                    if etype == "taunt":
+                        self._log(f'{event.get("sender", "")}: "{event.get("text", "")}"')
                 if modal is None and (time.monotonic() - last_tick) >= 0.18:
                     last_tick = time.monotonic()
                     self.screen.spin_phase = (self.screen.spin_phase + 1) % len(cylinder_frames)
@@ -322,16 +450,22 @@ class OnlineSession:
                 return None
 
     def _finish_match(self, event: dict) -> bool:
-        self.series = event.get("series", self.series)
-        winner_id = event.get("winner_id")
-        reason = str(event.get("reason", ""))
-        my_key = str(self.player_id)
-        opp_key = "2" if self.player_id == 1 else "1"
-        my_wins = int(self.series.get(my_key, 0))
-        opp_wins = int(self.series.get(opp_key, 0))
-        chambers = int(event.get("chambers", self.chambers))
-        rounds_survived = int(event.get("rounds", self.rounds_seen))
-        won = winner_id == self.player_id
+        series = event.get("series")
+        if isinstance(series, dict):
+            for key in ("1", "2"):
+                self.series[key] = max(0, as_int(series.get(key), self.series.get(key, 0)))
+        raw_winner = event.get("winner_id")
+        winner_id = as_int(raw_winner, 0) if raw_winner is not None else None
+        has_winner = winner_id in (1, 2)
+        reason = str(event.get("reason") or "")
+        my_id = self.player_id if self.player_id in (1, 2) else 1
+        my_key = str(my_id)
+        opp_key = "2" if my_id == 1 else "1"
+        my_wins = as_int(self.series.get(my_key), 0)
+        opp_wins = as_int(self.series.get(opp_key), 0)
+        chambers = max(2, as_int(event.get("chambers"), self.chambers))
+        rounds_survived = max(1, as_int(event.get("rounds"), self.rounds_seen))
+        won = has_winner and winner_id == my_id
 
         result = GameResult(
             won=won,
@@ -345,20 +479,19 @@ class OnlineSession:
             used_last_chance=False,
         )
         ScoreManager().record(result)
-
         if not won:
             handle_loss(self.win, result)
 
-        if winner_id is None:
-            title, col = "MUTUAL ELIMINATION", c_gold
+        if not has_winner:
+            title, color = "MUTUAL ELIMINATION", c_gold
         elif won:
-            title, col = "YOU WALKED AWAY", c_green
+            title, color = "YOU WALKED AWAY", c_green
         else:
-            title, col = "DEAD", c_red
+            title, color = "DEAD", c_red
 
         wants_rematch = self.screen.prompt_rematch(
             title=title,
-            color=col,
+            color=color,
             reason=reason,
             series_text=f"{self.name} {my_wins} - {opp_wins} {self.opponent_name}",
             extra_lines=[],
@@ -368,59 +501,118 @@ class OnlineSession:
         return wants_rematch
 
     def close(self):
-        if self.sock is not None:
+        sock, fh = self.sock, self._file
+        self.sock = None
+        self._file = None
+        if sock is not None:
             try:
-                self.sock.close()
+                sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+        if fh is not None:
+            try:
+                fh.close()
+            except (OSError, ValueError):
+                pass
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        reader = self._reader
+        self._reader = None
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=0.5)
 
 
-def wait_for_server(host: str, port: int, timeout: float = 5.0) -> bool:
+def wait_for_server(host: str, port: int, timeout: float = 5.0, proc=None, ready_path=None) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return False
+        if ready_path is not None and not Path(ready_path).exists():
+            time.sleep(0.05)
+            continue
         try:
             with socket.create_connection((host, port), timeout=0.3):
-                return True
+                if proc is None or proc.poll() is None:
+                    return True
         except OSError:
-            time.sleep(0.1)
+            pass
+        time.sleep(0.05)
     return False
 
 
 def host_game(win, name: str, room: str, server_address=None, port: int = default_port, rule_mode: str = "open", bullets: int = 1):
     screen = Screen(win)
     local_proc = None
-    if server_address is None:
-        screen.draw_notice("STARTING ROOM", [f"Opening local server on port {port}..."], hints=[("WAIT", "Starting")])
-        local_proc = subprocess.Popen(
-            [sys.executable, str(server_script), "--host", "0.0.0.0", "--port", str(port)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        connect_addr = "127.0.0.1"
-        if not wait_for_server(connect_addr, port):
-            if local_proc.poll() is None:
-                local_proc.terminate()
-            screen.draw_notice("SERVER ERROR", ["Local server failed to start."], hints=[("ANY KEY", "Return")])
-            read_nav_key(win, -1)
-            return
-    else:
-        connect_addr = server_address
-
-    session = OnlineSession(win, name, room, mode="online-host", rule_mode=rule_mode, bullets=bullets)
+    ready_dir = None
     try:
-        session.connect(connect_addr, port)
-        session.run()
-    except ConnectionFailed as exc:
-        screen.draw_notice("CONNECTION FAILED", [str(exc)], hints=[("ANY KEY", "Return")])
-        read_nav_key(win, -1)
+        if server_address is None:
+            screen.draw_notice(
+                "STARTING ROOM",
+                [f"Opening local server on port {port}..."],
+                hints=[("WAIT", "Starting")],
+            )
+            ready_dir = tempfile.mkdtemp(prefix="roulette_ready_")
+            ready_path = Path(ready_dir) / "ready"
+            try:
+                local_proc = subprocess.Popen(
+                    [sys.executable, str(server_script), "--host", "0.0.0.0", "--port", str(port), "--ready-file", str(ready_path)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                local_proc = None
+            connect_addr = "127.0.0.1"
+            if local_proc is None or not wait_for_server(connect_addr, port, proc=local_proc, ready_path=ready_path):
+                if local_proc is not None and local_proc.poll() is None:
+                    local_proc.terminate()
+                    try:
+                        local_proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        local_proc.kill()
+                        try:
+                            local_proc.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            pass
+                screen.draw_notice(
+                    "SERVER ERROR",
+                    ["Local server failed to start."],
+                    hints=[("ANY KEY", "Return")],
+                )
+                read_nav_key(win, -1)
+                return
+        else:
+            connect_addr = server_address
+
+        session = OnlineSession(win, name, room, mode="online-host", rule_mode=rule_mode, bullets=bullets)
+        try:
+            session.connect(connect_addr, port)
+            session.run()
+        except ConnectionFailed as exc:
+            screen.draw_notice(
+                "CONNECTION FAILED",
+                [str(exc)],
+                hints=[("ANY KEY", "Return")],
+            )
+            read_nav_key(win, -1)
+        finally:
+            session.close()
     finally:
-        session.close()
         if local_proc is not None and local_proc.poll() is None:
             local_proc.terminate()
             try:
                 local_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 local_proc.kill()
+                try:
+                    local_proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+        if ready_dir is not None:
+            shutil.rmtree(ready_dir, ignore_errors=True)
 
 
 def join_game(win, name: str, room: str, server_address: str, port: int = default_port):
@@ -430,7 +622,11 @@ def join_game(win, name: str, room: str, server_address: str, port: int = defaul
         session.connect(server_address, port)
         session.run()
     except ConnectionFailed as exc:
-        screen.draw_notice("CONNECTION FAILED", [str(exc)], hints=[("ANY KEY", "Return")])
+        screen.draw_notice(
+            "CONNECTION FAILED",
+            [str(exc)],
+            hints=[("ANY KEY", "Return")],
+        )
         read_nav_key(win, -1)
     finally:
         session.close()
